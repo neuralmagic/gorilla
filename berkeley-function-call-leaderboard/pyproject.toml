@@ -74,6 +74,8 @@ Repository = "https://github.com/ShishirPatil/gorilla/tree/main/berkeley-functio
 oss_eval_vllm = ["vllm==0.8.5"]
 oss_eval_sglang = ["sglang[all]"]
 wandb = ["wandb==0.18.5"]
+# DuckDuckGo-backed web search when SERPAPI_API_KEY is unset (bfcl/web-search-ddgs-fallback)
+web_search_ddgs = ["ddgs>=9.0"]
 
 [tool.setuptools_scm]
 tag_regex = '^v(?P<version>[0-9]{4}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]+)?)$'
