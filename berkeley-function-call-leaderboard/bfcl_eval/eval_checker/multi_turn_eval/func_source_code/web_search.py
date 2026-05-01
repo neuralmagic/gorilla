@@ -7,7 +7,12 @@ from urllib.parse import urlparse
 import html2text
 import requests
 from bs4 import BeautifulSoup
-from serpapi import GoogleSearch
+
+_USE_SERPAPI = bool(os.getenv("SERPAPI_API_KEY"))
+if _USE_SERPAPI:
+    from serpapi import GoogleSearch
+else:
+    from ddgs import DDGS
 
 ERROR_TEMPLATES = [
     "503 Server Error: Service Unavailable for url: {url}",
@@ -131,6 +136,36 @@ class WebSearchAPI:
             - 'href' (str): The URL of the search result.
             - 'body' (str): A brief description or snippet from the search result.
         """
+        if not _USE_SERPAPI:
+            return self._search_via_ddgs(keywords, max_results, region)
+
+        return self._search_via_serpapi(keywords, max_results, region)
+
+    def _search_via_ddgs(self, keywords, max_results, region):
+        """Free DuckDuckGo search via ddgs library (no API key needed)."""
+        backoff = 2
+        for attempt in range(5):
+            try:
+                raw = DDGS().text(keywords, region=region or "wt-wt", max_results=max_results or 10)
+                results = []
+                for r in raw:
+                    entry = {"title": r.get("title", ""), "href": r.get("href", "")}
+                    if self.show_snippet:
+                        entry["body"] = r.get("body", "")
+                    results.append(entry)
+                return results
+            except Exception as e:
+                if "429" in str(e) or "Ratelimit" in str(e):
+                    wait_time = backoff + random.uniform(0, backoff)
+                    print(f"[WebSearchAPI] DDG rate-limited, retrying in {wait_time:.1f}s…")
+                    time.sleep(wait_time)
+                    backoff = min(backoff * 2, 60)
+                    continue
+                return {"error": str(e)}
+        return {"error": "Failed to retrieve the search results from server. Please try again later."}
+
+    def _search_via_serpapi(self, keywords, max_results, region):
+        """Original SerpAPI-based search."""
         backoff = 2  # initial back-off in seconds
         params = {
             "engine": "duckduckgo",
@@ -145,7 +180,6 @@ class WebSearchAPI:
                 search = GoogleSearch(params)
                 search_results = search.get_dict()
             except Exception as e:
-                # If the underlying HTTP call raised a 429 we retry, otherwise propagate
                 if "429" in str(e):
                     wait_time = backoff + random.uniform(0, backoff)
                     error_block = (
@@ -155,7 +189,7 @@ class WebSearchAPI:
                     )
                     print(error_block)
                     time.sleep(wait_time)
-                    backoff = min(backoff * 2, 120)  # cap the back-off
+                    backoff = min(backoff * 2, 120)
                     continue
                 else:
                     error_block = (
@@ -166,7 +200,6 @@ class WebSearchAPI:
                     print(error_block)
                     return {"error": str(e)}
 
-            # SerpAPI sometimes returns the error in the payload instead of raising
             if "error" in search_results and "429" in str(search_results["error"]):
                 wait_time = backoff + random.uniform(0, backoff)
                 error_block = (
@@ -179,7 +212,7 @@ class WebSearchAPI:
                 backoff = min(backoff * 2, 120)
                 continue
 
-            break  # Success – no rate-limit error detected
+            break
 
         if "organic_results" not in search_results:
             return {
@@ -188,7 +221,6 @@ class WebSearchAPI:
 
         search_results = search_results["organic_results"]
 
-        # Convert the search results to the desired format
         results = []
         for result in search_results[:max_results]:
             if self.show_snippet:
